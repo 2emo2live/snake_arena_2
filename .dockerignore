@@ -1,0 +1,6 @@
+.git
+__pycache__
+*.pycodex
+*.txt
+!requirements.txt
+tests
