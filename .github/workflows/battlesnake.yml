@@ -1,0 +1,33 @@
+name: Battlesnake verification
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit and HTTP tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Build container
+        run: docker build --tag snake-arena-ci .
+      - name: Download and verify Battlesnake CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          release=https://github.com/BattlesnakeOfficial/rules/releases/download/v1.2.3
+          archive=battlesnake_1.2.3_Linux_x86_64.tar.gz
+          curl --fail --silent --show-error --location --retry 3 --remote-name "$release/$archive"
+          curl --fail --silent --show-error --location --retry 3 --remote-name "$release/checksums.txt"
+          awk -v archive="$archive" '$2 == archive' checksums.txt | sha256sum --check
+          tar -xzf "$archive" battlesnake
+      - name: Check all four modes on one Linux CPU
+        run: python3 -m tools.benchmark "$RUNNER_TEMP/battlesnake" smoke --one-core
