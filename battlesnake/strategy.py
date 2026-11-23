@@ -25,10 +25,6 @@ def _target(head: Point, move: str) -> Point:
     return head[0] + dx, head[1] + dy
 
 
-def _distance(a: Point, b: Point) -> int:
-    return abs(a[0] - b[0]) + abs(a[1] - b[1])
-
-
 def _ordered_moves(state: GameState, snake: Snake) -> list[str]:
     occupied = state.occupied_without_tails()
 

@@ -9,10 +9,18 @@ from http.server import ThreadingHTTPServer
 from server import Handler
 
 
+class RecordingHandler(Handler):
+    budgets = []
+
+    def strategy(self, state, snake_id, budget):
+        self.budgets.append(budget)
+        return super().strategy(state, snake_id, budget)
+
+
 class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), RecordingHandler)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
         cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}"
@@ -52,6 +60,25 @@ class ServerTests(unittest.TestCase):
         with urllib.request.urlopen(request, timeout=2) as response:
             result = json.load(response)
         self.assertIn(result["move"], {"up", "down", "left", "right"})
+
+    def test_arena_move_with_short_timeout_uses_legal_fallback(self):
+        me = {"id": "mine", "health": 1, "length": 2,
+              "body": [{"x": 1, "y": 1}, {"x": 0, "y": 1}]}
+        payload = {
+            "game": {"timeout": 15, "ruleset": {"name": "standard"}},
+            "turn": 4,
+            "board": {"width": 11, "height": 11, "food": [{"x": 2, "y": 1}],
+                      "hazards": [], "snakes": [me]},
+            "you": me,
+        }
+        request = urllib.request.Request(
+            self.url + "/move",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            self.assertEqual(json.load(response), {"move": "right"})
+        self.assertLessEqual(RecordingHandler.budgets[-1], 0)
 
 
 if __name__ == "__main__":

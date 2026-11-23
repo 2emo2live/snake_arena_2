@@ -47,7 +47,7 @@ class GameState:
     snakes: Tuple[Snake, ...]
     ruleset: str = "standard"
     turn: int = 0
-    hazard_damage: int = 15
+    hazard_damage: int = 14
 
     def snake(self, snake_id: str) -> Optional[Snake]:
         for snake in self.snakes:
@@ -67,7 +67,7 @@ class GameState:
         """Cells that remain occupied after all snakes advance one square."""
         occupied: Set[Point] = set()
         for snake in self.snakes:
-            occupied.update(snake.body if self.constrictor else snake.body[:-1])
+            occupied.update(snake.body[:-1])
         return occupied
 
 

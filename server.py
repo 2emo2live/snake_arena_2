@@ -9,9 +9,9 @@ import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
-
 try:
     from battlesnake import choose_move, parse_state
+    from battlesnake.strategy import DEFAULT_TIME_BUDGET
 except ImportError as exc:  # pragma: no cover - useful for a broken deployment
     print("Unable to import the Battlesnake package:", exc, file=sys.stderr)
     raise
@@ -73,7 +73,7 @@ class Handler(BaseHTTPRequestHandler):
                 timeout = max(0, int(payload.get("game", {}).get("timeout", 500)))
                 reserve = min(100, max(15, timeout * 0.25))
                 available = (timeout - reserve) / 1000 - (time.monotonic() - started)
-                move = self.strategy(state, you.id, min(0.16, available))
+                move = self.strategy(state, you.id, min(DEFAULT_TIME_BUDGET, available))
                 self._send(200, {"move": move})
             else:
                 self._send(200, {})
