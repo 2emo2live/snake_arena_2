@@ -25,6 +25,27 @@ META = {
     "version": "1.1.0",
 }
 
+MAX_BODY_SIZE = 2_000_000
+
+
+def read_json(stream, content_length):
+    try:
+        length = int(content_length or 0)
+    except ValueError:
+        length = 0
+    if length <= 0 or length > MAX_BODY_SIZE:
+        return {}
+    value = json.loads(stream.read(length).decode("utf-8"))
+    return value if isinstance(value, dict) else {}
+
+
+def move_response(payload, started, strategy=choose_move, *, max_budget=DEFAULT_TIME_BUDGET):
+    state, you = parse_state(payload)
+    timeout = max(0, int(payload.get("game", {}).get("timeout", 500)))
+    reserve = min(100, max(15, timeout * 0.25))
+    available = (timeout - reserve) / 1000 - (time.monotonic() - started)
+    return {"move": strategy(state, you.id, min(max_budget, available))}
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "SnakeGPT/1.0"
@@ -45,15 +66,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _read_json(self) -> Dict[str, Any]:
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            length = 0
-        if length <= 0 or length > 2_000_000:
-            return {}
-        raw = self.rfile.read(length)
-        value = json.loads(raw.decode("utf-8"))
-        return value if isinstance(value, dict) else {}
+        return read_json(self.rfile, self.headers.get("Content-Length"))
 
     def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
         if self.path.rstrip("/") in ("", "/"):
@@ -69,12 +82,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             payload = self._read_json()
             if self.path.rstrip("/") == "/move":
-                state, you = parse_state(payload)
-                timeout = max(0, int(payload.get("game", {}).get("timeout", 500)))
-                reserve = min(100, max(15, timeout * 0.25))
-                available = (timeout - reserve) / 1000 - (time.monotonic() - started)
-                move = self.strategy(state, you.id, min(DEFAULT_TIME_BUDGET, available))
-                self._send(200, {"move": move})
+                self._send(200, move_response(payload, started, self.strategy))
             else:
                 self._send(200, {})
         except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:

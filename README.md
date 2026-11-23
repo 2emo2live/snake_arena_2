@@ -66,3 +66,25 @@ Northflank выдаст HTTPS-адрес. Проверьте `GET /`, `POST /mov
 и 1 поражение на сидах для подбора. Оставлены исходные веса. В серии из
 2 911 запросов максимум обработки HTTP-хода составил 160,3 мс на macOS.
 Замер с фиксацией одного ядра Linux и рейтинговые игры Arena ещё предстоят.
+
+## PythonAnywhere Beginner
+
+Бот доступен на [2emo2live.pythonanywhere.com](https://2emo2live.pythonanywhere.com).
+Для повторного развёртывания соберите ZIP с файлами `server.py`, `wsgi.py` и
+каталогом `battlesnake/`, сохранив структуру каталогов. Загрузите архив через
+Files и распакуйте его в `~/snake_arena`. В разделе Web выберите Manual
+configuration и Python 3.11. В файле конфигурации WSGI укажите:
+
+```python
+import sys
+from functools import partial
+
+sys.path.insert(0, "/home/2emo2live/snake_arena")
+from wsgi import application as battlesnake_app
+
+application = partial(battlesnake_app, max_budget=0.045)
+```
+
+Нажмите Reload и запустите Test в Arena. Бюджет поиска указан в секундах.
+У аккаунта один веб-воркер, поэтому параллельные игры могут увеличивать
+очередь запросов. Для размещения в США выбран игровой регион US-East.
