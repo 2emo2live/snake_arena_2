@@ -16,7 +16,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from battlesnake.engine import MOVES, successful_moves
-from battlesnake.strategy import Weights, choose_move
+from battlesnake.strategy import DEFAULT_TIME_BUDGET, Weights, choose_move
 from server import Handler
 
 
@@ -37,14 +37,49 @@ def simple_move(policy, state, snake_id, _budget):
     return min(moves, key=distance)
 
 
+def pressure_move(state, snake_id, budget):
+    """Play a food-oriented opening while avoiding equal or longer heads."""
+    me = state.snake(snake_id)
+    if state.turn >= 35 or me is None:
+        return choose_move(state, snake_id, budget)
+    opponent = next((snake for snake in state.snakes if snake.id != snake_id), None)
+    if opponent is None:
+        return choose_move(state, snake_id, budget)
+
+    def target(head, move):
+        dx, dy = MOVES[move]
+        return head[0] + dx, head[1] + dy
+
+    threatened = (
+        {target(opponent.head, move) for move in successful_moves(state, opponent.id)}
+        if opponent.length >= me.length else set()
+    )
+    occupied = state.occupied_without_tails()
+
+    def priority(move):
+        head = target(me.head, move)
+        exits = sum(
+            state.in_bounds(cell := target(head, direction)) and cell not in occupied
+            for direction in MOVES
+        )
+        distance = min(
+            (abs(head[0] - x) + abs(head[1] - y) for x, y in state.food),
+            default=state.width + state.height,
+        )
+        center_distance = abs(state.width // 2 - head[0]) + abs(state.height // 2 - head[1])
+        return head not in threatened, exits > 0, -distance, exits, center_distance
+
+    return max(successful_moves(state, snake_id), key=priority, default="up")
+
+
 @contextlib.contextmanager
-def endpoint(strategy):
+def endpoint(strategy, max_budget=DEFAULT_TIME_BUDGET):
     timings = []
     errors = []
 
     class BenchHandler(Handler):
         def strategy(self, state, snake_id, budget):
-            return strategy(state, snake_id, budget)
+            return strategy(state, snake_id, min(budget, max_budget))
 
         def _send(self, status, body):
             if self.path == "/move" and (status != 200 or body.get("move") not in MOVES):
@@ -130,10 +165,13 @@ def main():
     parser.add_argument("cli", help="Path to official Battlesnake CLI v1.2.3")
     parser.add_argument("action", choices=("smoke", "tune"))
     parser.add_argument("--pairs", type=int, default=2, help="Seed pairs per opponent and split")
+    parser.add_argument("--budget-ms", type=int, default=45, help="Maximum search time per move")
     parser.add_argument("--one-core", action="store_true", help="Pin benchmark and CLI to one Linux CPU")
     args = parser.parse_args()
     if args.pairs <= 0:
         parser.error("--pairs must be positive")
+    if not 1 <= args.budget_ms <= int(DEFAULT_TIME_BUDGET * 1000):
+        parser.error("--budget-ms is outside the supported server budget")
     if args.one_core:
         if not hasattr(os, "sched_setaffinity"):
             parser.error("--one-core requires Linux CPU affinity")
@@ -141,11 +179,12 @@ def main():
 
     cli = str(Path(args.cli).resolve())
     baseline = Weights()
+    local_endpoint = functools.partial(endpoint, max_budget=args.budget_ms / 1000)
     with contextlib.ExitStack() as stack:
-        food = stack.enter_context(endpoint(functools.partial(simple_move, "food")))[0]
-        random_bot = stack.enter_context(endpoint(functools.partial(simple_move, "random")))[0]
-        current, timings, errors = stack.enter_context(endpoint(choose_move))
+        food = stack.enter_context(local_endpoint(functools.partial(simple_move, "food")))[0]
+        current, timings, errors = stack.enter_context(local_endpoint(choose_move))
         if args.action == "smoke":
+            random_bot = stack.enter_context(local_endpoint(functools.partial(simple_move, "random")))[0]
             for mode, (_, _, size) in MODES.items():
                 players = [("candidate", current), ("food", food)]
                 if size == 4:
@@ -153,14 +192,15 @@ def main():
                 winner, turns, latency = match(cli, mode, players, 31415)
                 print(f"{mode}: winner={winner}, frames={turns}, CLI max={latency:g} ms", flush=True)
         else:
-            opponents = [("baseline", current), ("food", food), ("random", random_bot)]
+            pressure = stack.enter_context(local_endpoint(pressure_move))[0]
+            opponents = [("baseline", current), ("food", food), ("pressure", pressure)]
             train = range(31415, 31415 + args.pairs)
             holdout = range(61703, 61703 + args.pairs)
             reference, _ = series(cli, current, opponents, train)
             print(f"Training baseline: {reference}", flush=True)
             trials = []
             for weights in (replace(baseline, territory=7), replace(baseline, length=65)):
-                with endpoint(functools.partial(choose_move, weights=weights)) as (url, samples, failures):
+                with local_endpoint(functools.partial(choose_move, weights=weights)) as (url, samples, failures):
                     summary, latency = series(cli, url, opponents, train)
                     timings.extend(samples)
                     errors.extend(failures)
@@ -168,7 +208,7 @@ def main():
                 print(f"Training {weights}: {summary}, CLI max={latency:g} ms", flush=True)
             results, weights = max(trials, key=lambda trial: margin(trial[0]))
             reference_holdout, _ = series(cli, current, opponents, holdout)
-            with endpoint(functools.partial(choose_move, weights=weights)) as (url, samples, failures):
+            with local_endpoint(functools.partial(choose_move, weights=weights)) as (url, samples, failures):
                 checks, latency = series(cli, url, opponents, holdout)
                 head_to_head, _ = series(cli, url, [("baseline", current)], holdout)
                 timings.extend(samples)
